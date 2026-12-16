@@ -1,0 +1,6 @@
+/target
+pkg
+node_modules
+js/wasm-hash.js
+.cargo/
+.DS_Store

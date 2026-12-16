@@ -1,0 +1,12 @@
+[package]
+name = "image_blur_wasm"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+image_blur = { git = "https://github.com/shubhid7696/image-blur", tag = "v0.1.0" }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
+wasm-bindgen = "0.2"

@@ -1,0 +1,26 @@
+{
+  "name": "image-blur",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "files": [
+    "js",
+    "pkg"
+  ],
+  "exports": {
+    ".": {
+      "types": "./js/index.d.ts",
+      "default": "./js/index.js"
+    },
+    "./react": {
+      "types": "./js/react.d.ts",
+      "default": "./js/react.js"
+    }
+  },
+  "peerDependencies": {
+    "react": ">=18"
+  },
+  "scripts": {
+    "build": "wasm-pack build --target web --release --out-dir pkg --out-name image_blur --no-pack && rm -f pkg/.gitignore && node scripts/hash.mjs"
+  }
+}
