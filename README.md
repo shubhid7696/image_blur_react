@@ -1,4 +1,4 @@
-# image-edito-r
+# img-edito-rust
 
 WebAssembly bindings and a React brush editor for the [image_blur](https://github.com/shubhid7696/image-blur) Rust library. Cargo downloads the library from its `v0.1.0` tag; to build against a local copy instead, add this to `.cargo/config.toml` (ignored by Git):
 
@@ -8,7 +8,7 @@ image_blur = { path = "../image_blur" }
 ```
 
 ```sh
-npm install image-edito-r
+npm install img-edito-rust
 ```
 
 No Rust is needed to use the published package. React 18 or newer is required for the editor.
@@ -28,7 +28,7 @@ npm run build
 Install from a local `file:` path:
 
 ```sh
-npm install image-edito-r                      # published package
+npm install img-edito-rust                      # published package
 npm install file:../path/to/image_blur_react  # or a local copy
 ```
 
@@ -44,7 +44,7 @@ export default defineConfig({
     dedupe: ["react", "react-dom"],
   },
   optimizeDeps: {
-    exclude: ["image-edito-r"],
+    exclude: ["img-edito-rust"],
   },
   server: {
     // only needed for a local copy:
@@ -57,7 +57,7 @@ export default defineConfig({
 
 ```jsx
 import { useEffect, useState } from "react";
-import { blurImageUrl } from "image-edito-r";
+import { blurImageUrl } from "img-edito-rust";
 
 export function BlurredImage({ src, sigma = 4 }) {
   const [objectUrl, setObjectUrl] = useState(null);
@@ -87,7 +87,7 @@ export function BlurredImage({ src, sigma = 4 }) {
 ### Brush editor example
 
 ```jsx
-import { BlurEditor } from "image-edito-r/react";
+import { BlurEditor } from "img-edito-rust/react";
 
 export function App() {
   return (
@@ -116,7 +116,7 @@ View zoom scales only the displayed image (from 100% to 400% in steps of 1, 1.5,
 ### Custom-design editor (`useBlurEditor`)
 
 ```jsx
-import { useBlurEditor } from "image-edito-r/react";
+import { useBlurEditor } from "img-edito-rust/react";
 
 export function CustomEditor({ src, onSave }) {
   const {
@@ -188,14 +188,14 @@ export function CustomEditor({ src, onSave }) {
 }
 ```
 
-Undo works for the last 14 steps only (`UNDO_LIMIT` from `image-edito-r/react`; show it in your own UI). Older strokes stay on the image, and Reset clears everything.
+Undo works for the last 14 steps only (`UNDO_LIMIT` from `img-edito-rust/react`; show it in your own UI). Older strokes stay on the image, and Reset clears everything.
 
 ### Preloading and browser caching
 
 Call `preload()` early (for example on hover or route prefetch) to compile and cache the WebAssembly module before opening the editor:
 
 ```js
-import { preload } from "image-edito-r";
+import { preload } from "img-edito-rust";
 
 preload();
 ```
