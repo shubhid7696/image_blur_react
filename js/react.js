@@ -142,6 +142,15 @@ export const UNDO_LIMIT = 14;
 const MIN_CROP_SCREEN_PX = 8;
 const ZOOM_STEPS = [1, 1.5, 2, 3, 4];
 
+// The closest parent that can scroll, which is what "move" mode drags.
+function scrollParent(node) {
+  for (let el = node.parentElement; el; el = el.parentElement) {
+    const { overflow, overflowX, overflowY } = getComputedStyle(el);
+    if (/auto|scroll/.test(overflow + overflowX + overflowY)) return el;
+  }
+  return document.scrollingElement;
+}
+
 export function useBlurEditor({ src, sigma = 12 }) {
   const [settings, setSettings] = useState({
     dotSize: 24,
@@ -179,6 +188,7 @@ export function useBlurEditor({ src, sigma = 12 }) {
   const cropAreaRef = useRef(null);
   const activeStrokeRef = useRef(null);
   const activeCropRef = useRef(null);
+  const activePanRef = useRef(null);
   const pendingLayoutRef = useRef(0);
   const lastEditRef = useRef(Promise.resolve());
   const canUndoRef = useRef(false);
@@ -191,13 +201,24 @@ export function useBlurEditor({ src, sigma = 12 }) {
     setBusy(next);
   }
 
+  function resetCursor() {
+    const overlay = overlayRef.current;
+    if (overlay) overlay.style.cursor = modeRef.current === "move" ? "grab" : "crosshair";
+  }
+
+  // Drops anything unfinished; this also leaves crop mode, so any other action cancels a crop.
   function clearSelection() {
+    if (modeRef.current === "crop") {
+      modeRef.current = "brush";
+      setModeState("brush");
+    }
+    activePanRef.current = null;
     activeStrokeRef.current = null;
     activeCropRef.current = null;
     cropAreaRef.current = null;
     setCropArea(null);
     clearCanvas(overlayRef.current);
-    if (overlayRef.current) overlayRef.current.style.cursor = "crosshair";
+    resetCursor();
   }
 
   function applyReply({ patch, viewWidth, viewHeight, canUndo: nextUndo, canReset: nextReset }) {
@@ -363,16 +384,18 @@ export function useBlurEditor({ src, sigma = 12 }) {
     const next = { ...prev, ...patch };
     settingsRef.current = next;
     setSettings(next);
+    if (modeRef.current === "crop") clearSelection();
     if (patch.maxLayers !== undefined && patch.maxLayers !== prev.maxLayers && readyRef.current) {
       runEdit("maxLayers", { maxLayers: next.maxLayers });
     }
   }, []);
 
   const setMode = useCallback((nextMode) => {
-    const normalized = nextMode === "crop" ? "crop" : "brush";
+    const normalized = nextMode === "crop" || nextMode === "move" ? nextMode : "brush";
     if (normalized !== modeRef.current) clearSelection();
     modeRef.current = normalized;
     setModeState(normalized);
+    resetCursor();
   }, []);
 
   const rotateLeft = useCallback(() => {
@@ -388,9 +411,7 @@ export function useBlurEditor({ src, sigma = 12 }) {
   }, []);
 
   const cancelCrop = useCallback(() => {
-    clearSelection();
-    modeRef.current = "brush";
-    setModeState("brush");
+    if (modeRef.current === "crop") clearSelection();
   }, []);
 
   const applyCrop = useCallback(() => {
@@ -416,8 +437,6 @@ export function useBlurEditor({ src, sigma = 12 }) {
     if (width <= 0 || height <= 0) return;
 
     clearSelection();
-    modeRef.current = "brush";
-    setModeState("brush");
     runEdit("crop", { x, y, width, height }, [], true);
   }, []);
 
@@ -438,6 +457,12 @@ export function useBlurEditor({ src, sigma = 12 }) {
     zoomRef.current = next;
     setZoom(next);
     clearSelection();
+    // Nothing to move around at 100%.
+    if (next === 1 && modeRef.current === "move") {
+      modeRef.current = "brush";
+      setModeState("brush");
+      resetCursor();
+    }
   }
 
   const zoomIn = useCallback(() => {
@@ -463,6 +488,7 @@ export function useBlurEditor({ src, sigma = 12 }) {
       throw new Error("Editor is not ready");
     }
     const gen = generationRef.current;
+    if (modeRef.current === "crop") clearSelection();
     setBusyState(true);
     setError(null);
     try {
@@ -502,6 +528,11 @@ export function useBlurEditor({ src, sigma = 12 }) {
 
     e.preventDefault();
     overlay.setPointerCapture(e.pointerId);
+    if (modeRef.current === "move") {
+      activePanRef.current = { pointerId: e.pointerId, x: e.clientX, y: e.clientY, el: scrollParent(overlay) };
+      overlay.style.cursor = "grabbing";
+      return;
+    }
     overlay.width = Math.round(rect.width);
     overlay.height = Math.round(rect.height);
 
@@ -511,6 +542,11 @@ export function useBlurEditor({ src, sigma = 12 }) {
       // Grabbing a handle or the inside edits the frame; anywhere else starts a new one.
       const base = cropAreaRef.current;
       const hit = cropHit(base, sx, sy);
+      // A press outside the frame cancels the crop.
+      if (base && !hit) {
+        clearSelection();
+        return;
+      }
       activeCropRef.current = { pointerId: e.pointerId, startX: sx, startY: sy, base, hit };
       const area = hit ? base : { x: sx, y: sy, width: 0, height: 0 };
       cropAreaRef.current = area;
@@ -563,6 +599,16 @@ export function useBlurEditor({ src, sigma = 12 }) {
 
     const rect = overlay.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return;
+
+    const pan = activePanRef.current;
+    if (pan) {
+      if (pan.pointerId !== e.pointerId) return;
+      pan.el.scrollLeft -= e.clientX - pan.x;
+      pan.el.scrollTop -= e.clientY - pan.y;
+      pan.x = e.clientX;
+      pan.y = e.clientY;
+      return;
+    }
 
     const crop = activeCropRef.current;
     if (!crop && modeRef.current === "crop") {
@@ -630,6 +676,13 @@ export function useBlurEditor({ src, sigma = 12 }) {
       }
     };
 
+    if (activePanRef.current?.pointerId === e.pointerId) {
+      activePanRef.current = null;
+      releaseCapture();
+      resetCursor();
+      return;
+    }
+
     const crop = activeCropRef.current;
     if (crop && crop.pointerId === e.pointerId) {
       activeCropRef.current = null;
@@ -641,9 +694,8 @@ export function useBlurEditor({ src, sigma = 12 }) {
         area.width < MIN_CROP_SCREEN_PX ||
         area.height < MIN_CROP_SCREEN_PX
       ) {
-        cropAreaRef.current = null;
-        setCropArea(null);
-        clearCanvas(overlay);
+        // A click without a drag: cancel the crop.
+        clearSelection();
       }
       return;
     }
@@ -730,6 +782,7 @@ export function BlurEditor({
   } = useBlurEditor({ src, sigma });
   const [optionsVisible, setOptionsVisible] = useState(defaultOptionsVisible);
   const scrollRef = useRef(null);
+  const rootRef = useRef(null);
   const prevZoomRef = useRef(zoom);
   const scrollPosRef = useRef({ left: 0, top: 0 });
 
@@ -746,6 +799,20 @@ export function BlurEditor({
     el.scrollTop = centerY * ratio - el.clientHeight / 2;
     scrollPosRef.current = { left: el.scrollLeft, top: el.scrollTop };
   }, [zoom]);
+
+  // A press on anything but the image or a control cancels the crop.
+  useEffect(() => {
+    if (mode !== "crop") return undefined;
+    function onOutside(e) {
+      const el = scrollRef.current;
+      const onScrollbar = e.target === el && (e.offsetX >= el.clientWidth || e.offsetY >= el.clientHeight);
+      const onControl =
+        rootRef.current?.contains(e.target) && e.target.closest("canvas, button, input, select, label");
+      if (!onScrollbar && !onControl) cancelCrop();
+    }
+    document.addEventListener("pointerdown", onOutside, true);
+    return () => document.removeEventListener("pointerdown", onOutside, true);
+  }, [mode, cancelCrop]);
 
   function handleKeyDown(e) {
     if ((e.metaKey || e.ctrlKey) && !e.shiftKey && e.key.toLowerCase() === "z") {
@@ -775,6 +842,7 @@ export function BlurEditor({
   return createElement(
     "div",
     {
+      ref: rootRef,
       className,
       tabIndex: -1,
       style: { outline: "none" },
@@ -819,7 +887,7 @@ export function BlurEditor({
             width: "100%",
             height: "100%",
             touchAction: "none",
-            cursor: "crosshair",
+            cursor: mode === "move" ? "grab" : "crosshair",
           },
         }),
       ),
@@ -917,6 +985,17 @@ export function BlurEditor({
           },
           "+",
         ),
+        zoom > 1
+          ? createElement(
+              "button",
+              {
+                type: "button",
+                "aria-pressed": mode === "move",
+                onClick: () => setMode(mode === "move" ? "brush" : "move"),
+              },
+              mode === "move" ? "Paint" : "Move",
+            )
+          : null,
       ),
       createElement("small", null, `Undo works for the last ${UNDO_LIMIT} steps`),
     ),

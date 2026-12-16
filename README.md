@@ -111,7 +111,11 @@ export function App() {
 
 `BlurEditor` renders the image on top with an always-visible action bar below it (**Show options** / **Hide options**, **Rotate left**, **Rotate right**, **Crop** with **Apply crop** / **Cancel**, **Undo**, **Reset**, **Save**, and view zoom controls **-** / **100%** / **+**) and the settings panel underneath (**Dot size**, **Blur**, **Blur level**, **Colour**, **Colour opacity**, **Max layers**); `Cmd/Ctrl+Z` undoes, `Enter` applies crop, and `Escape` cancels crop. Below 100 percent opacity no longer exposes the original when Blur is on, but a light blur may still leave text readable, so use 100 percent colour to hide private information.
 
-View zoom scales only the displayed image (from 100% to 400% in steps of 1, 1.5, 2, 3, and 4) while keeping the dot size in screen pixels, panning via scrollbars or trackpad, and clearing any active crop selection or unfinished stroke when changed. Custom editors using `useBlurEditor` can read `zoom` and `size` (`{ width, height }`) and call `zoomIn()`, `zoomOut()`, and `resetZoom()`.
+View zoom scales only the displayed image (from 100% to 400% in steps of 1, 1.5, 2, 3, and 4) while keeping the dot size in screen pixels, panning via scrollbars, trackpad or `setMode("move")` (the **Move** button, which drags the nearest scrollable parent of the canvases), and clearing any active crop selection or unfinished stroke when changed. Custom editors using `useBlurEditor` can read `zoom` and `size` (`{ width, height }`) and call `zoomIn()`, `zoomOut()`, and `resetZoom()`.
+
+### Cancelling a crop
+
+Clicking the image outside the frame, or any other action (rotate, undo, zoom, a setting change), cancels the crop. `BlurEditor` also cancels on a click elsewhere on the page; in your own design, call `cancelCrop()` for that.
 
 ### Custom-design editor (`useBlurEditor`)
 

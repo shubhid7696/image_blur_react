@@ -22,7 +22,7 @@ export interface BlurEditorOverlayProps {
   onPointerCancel: PointerEventHandler<HTMLCanvasElement>;
 }
 
-export type BlurEditorMode = "brush" | "crop";
+export type BlurEditorMode = "brush" | "crop" | "move";
 
 export interface CropArea {
   x: number;
