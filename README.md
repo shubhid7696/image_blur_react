@@ -1,4 +1,4 @@
-# image-blur (React wrapper)
+# image-edito-r
 
 WebAssembly bindings and a React brush editor for the [image_blur](https://github.com/shubhid7696/image-blur) Rust library. Cargo downloads the library from its `v0.1.0` tag; to build against a local copy instead, add this to `.cargo/config.toml` (ignored by Git):
 
@@ -7,9 +7,15 @@ WebAssembly bindings and a React brush editor for the [image_blur](https://githu
 image_blur = { path = "../image_blur" }
 ```
 
+```sh
+npm install image-edito-r
+```
+
+No Rust is needed to use the published package. React 18 or newer is required for the editor.
+
 ## Browser (React + Vite)
 
-### Build the WebAssembly package
+### Build the WebAssembly package (only to work on this repo)
 
 Requires `wasm-pack`:
 
@@ -22,7 +28,8 @@ npm run build
 Install from a local `file:` path:
 
 ```sh
-npm install file:../path/to/image_blur_react
+npm install image-edito-r                      # published package
+npm install file:../path/to/image_blur_react  # or a local copy
 ```
 
 `vite.config.js` needs three settings. `resolve.dedupe` is needed because `file:` installs a link, `optimizeDeps.exclude` ensures the `.wasm` file is found in dev, and `server.fs.allow` lets the dev server read files outside your app (otherwise 403):
@@ -37,9 +44,10 @@ export default defineConfig({
     dedupe: ["react", "react-dom"],
   },
   optimizeDeps: {
-    exclude: ["image-blur"],
+    exclude: ["image-edito-r"],
   },
   server: {
+    // only needed for a local copy:
     fs: { allow: [searchForWorkspaceRoot(process.cwd()), "../path/to/image_blur_react"] },
   },
 });
@@ -49,7 +57,7 @@ export default defineConfig({
 
 ```jsx
 import { useEffect, useState } from "react";
-import { blurImageUrl } from "image-blur";
+import { blurImageUrl } from "image-edito-r";
 
 export function BlurredImage({ src, sigma = 4 }) {
   const [objectUrl, setObjectUrl] = useState(null);
@@ -79,7 +87,7 @@ export function BlurredImage({ src, sigma = 4 }) {
 ### Brush editor example
 
 ```jsx
-import { BlurEditor } from "image-blur/react";
+import { BlurEditor } from "image-edito-r/react";
 
 export function App() {
   return (
@@ -108,7 +116,7 @@ View zoom scales only the displayed image (from 100% to 400% in steps of 1, 1.5,
 ### Custom-design editor (`useBlurEditor`)
 
 ```jsx
-import { useBlurEditor } from "image-blur/react";
+import { useBlurEditor } from "image-edito-r/react";
 
 export function CustomEditor({ src, onSave }) {
   const {
@@ -180,14 +188,14 @@ export function CustomEditor({ src, onSave }) {
 }
 ```
 
-Undo works for the last 14 steps only (`UNDO_LIMIT` from `image-blur/react`; show it in your own UI). Older strokes stay on the image, and Reset clears everything.
+Undo works for the last 14 steps only (`UNDO_LIMIT` from `image-edito-r/react`; show it in your own UI). Older strokes stay on the image, and Reset clears everything.
 
 ### Preloading and browser caching
 
 Call `preload()` early (for example on hover or route prefetch) to compile and cache the WebAssembly module before opening the editor:
 
 ```js
-import { preload } from "image-blur";
+import { preload } from "image-edito-r";
 
 preload();
 ```
@@ -199,3 +207,7 @@ When calling `blurBrush(bytes, segments, maxLayers = 3)` directly, `segments` is
 ### CORS requirement
 
 Remote image URLs must send CORS headers (such as `Access-Control-Allow-Origin: *` or your app's origin) so `fetch` can read the image bytes. Same-origin, `blob:`, and `data:` URLs do not require CORS.
+
+## License
+
+MIT

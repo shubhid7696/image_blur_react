@@ -1,7 +1,22 @@
 {
-  "name": "image-blur",
+  "name": "image-edito-r",
   "version": "0.1.0",
-  "private": true,
+  "description": "React image editor: blur and colour brush, rotate, crop, zoom and undo, powered by Rust and WebAssembly.",
+  "license": "MIT",
+  "author": "Shubham Sharma",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/shubhid7696/image_blur_react.git"
+  },
+  "keywords": [
+    "image",
+    "editor",
+    "blur",
+    "redact",
+    "crop",
+    "react",
+    "wasm"
+  ],
   "type": "module",
   "files": [
     "js",
@@ -21,6 +36,7 @@
     "react": ">=18"
   },
   "scripts": {
-    "build": "wasm-pack build --target web --release --out-dir pkg --out-name image_blur --no-pack && rm -f pkg/.gitignore && node scripts/hash.mjs"
+    "build": "wasm-pack build --target web --release --out-dir pkg --out-name image_blur --no-pack && rm -f pkg/.gitignore && node scripts/hash.mjs",
+    "prepublishOnly": "cargo test && npm run build"
   }
 }
