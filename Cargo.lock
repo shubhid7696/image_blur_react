@@ -47,7 +47,6 @@ dependencies = [
 [[package]]
 name = "image_blur"
 version = "0.1.0"
-source = "git+https://github.com/shubhid7696/image-blur?tag=v0.3.0#49ab143d9dc0f1f6bcbad7907751f5715e04ae80"
 dependencies = [
  "image",
 ]
