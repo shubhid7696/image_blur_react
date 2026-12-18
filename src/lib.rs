@@ -2,8 +2,16 @@
 
 use wasm_bindgen::prelude::*;
 
-fn js_err(err: image_blur::Error) -> JsError {
-    JsError::new(&err.to_string())
+#[wasm_bindgen(
+    inline_js = "export function coded(message, code) { return Object.assign(new Error(message), { code }); }"
+)]
+extern "C" {
+    fn coded(message: &str, code: &str) -> JsValue;
+}
+
+/// A JavaScript `Error` with the library's message and a `.code` the app can translate.
+fn js_err(err: image_blur::Error) -> JsValue {
+    coded(&err.to_string(), err.code())
 }
 
 /// Reads the JavaScript form, 11 numbers per line segment:
@@ -26,7 +34,11 @@ fn parse_strokes(flat: &[f32]) -> Option<Vec<image_blur::Stroke>> {
             _ => strokes.push((
                 v[5],
                 image_blur::Stroke {
-                    points: if from == to { vec![from] } else { vec![from, to] },
+                    points: if from == to {
+                        vec![from]
+                    } else {
+                        vec![from, to]
+                    },
                     radius: v[4],
                     blur: v[6],
                     color: [v[7].round() as u8, v[8].round() as u8, v[9].round() as u8],
@@ -38,7 +50,7 @@ fn parse_strokes(flat: &[f32]) -> Option<Vec<image_blur::Stroke>> {
     Some(strokes.into_iter().map(|(_, stroke)| stroke).collect())
 }
 
-fn strokes_of(flat: &[f32]) -> Result<Vec<image_blur::Stroke>, JsError> {
+fn strokes_of(flat: &[f32]) -> Result<Vec<image_blur::Stroke>, JsValue> {
     parse_strokes(flat).ok_or_else(|| js_err(image_blur::Error::InvalidStroke))
 }
 
@@ -54,7 +66,7 @@ pub struct Patch {
 #[wasm_bindgen]
 pub struct Editor(image_blur::Editor);
 
-fn patch(result: Result<image_blur::Patch, image_blur::Error>) -> Result<Patch, JsError> {
+fn patch(result: Result<image_blur::Patch, image_blur::Error>) -> Result<Patch, JsValue> {
     let p = result.map_err(js_err)?;
     Ok(Patch {
         x: p.x,
@@ -67,9 +79,12 @@ fn patch(result: Result<image_blur::Patch, image_blur::Error>) -> Result<Patch, 
 
 #[wasm_bindgen]
 impl Editor {
-    #[wasm_bindgen(constructor)]
-    pub fn new(bytes: &[u8]) -> Result<Editor, JsError> {
-        image_blur::Editor::new(bytes).map(Editor).map_err(js_err)
+    /// Starts from RGBA pixels (4 bytes each, row by row) that the browser decoded.
+    #[wasm_bindgen(js_name = fromRgba)]
+    pub fn from_rgba(width: u32, height: u32, pixels: Vec<u8>) -> Result<Editor, JsValue> {
+        image_blur::Editor::from_rgba(width, height, pixels)
+            .map(Editor)
+            .map_err(js_err)
     }
 
     #[wasm_bindgen(getter)]
@@ -92,16 +107,16 @@ impl Editor {
         self.0.can_reset()
     }
 
-    pub fn prepare(&mut self, sigma: f32) -> Result<(), JsError> {
+    pub fn prepare(&mut self, sigma: f32) -> Result<(), JsValue> {
         self.0.prepare(sigma).map_err(js_err)
     }
 
-    pub fn frame(&mut self) -> Result<Patch, JsError> {
+    pub fn frame(&mut self) -> Result<Patch, JsValue> {
         patch(self.0.frame())
     }
 
     #[wasm_bindgen(js_name = addStroke)]
-    pub fn add_stroke(&mut self, segments: &[f32]) -> Result<Patch, JsError> {
+    pub fn add_stroke(&mut self, segments: &[f32]) -> Result<Patch, JsValue> {
         // The editor takes one stroke per call.
         match strokes_of(segments)?.as_slice() {
             [stroke] => patch(self.0.add_stroke(stroke)),
@@ -109,45 +124,37 @@ impl Editor {
         }
     }
 
-    pub fn rotate(&mut self, clockwise: bool) -> Result<Patch, JsError> {
+    pub fn rotate(&mut self, clockwise: bool) -> Result<Patch, JsValue> {
         patch(self.0.rotate(clockwise))
     }
 
-    pub fn crop(&mut self, x: u32, y: u32, width: u32, height: u32) -> Result<Patch, JsError> {
+    pub fn crop(&mut self, x: u32, y: u32, width: u32, height: u32) -> Result<Patch, JsValue> {
         patch(self.0.crop(x, y, width, height))
     }
 
-    pub fn undo(&mut self) -> Result<Patch, JsError> {
+    pub fn undo(&mut self) -> Result<Patch, JsValue> {
         patch(self.0.undo())
     }
 
-    pub fn reset(&mut self) -> Result<Patch, JsError> {
+    pub fn reset(&mut self) -> Result<Patch, JsValue> {
         patch(self.0.reset())
     }
 
     #[wasm_bindgen(js_name = setMaxLayers)]
-    pub fn set_max_layers(&mut self, max_layers: u8) -> Result<Patch, JsError> {
+    pub fn set_max_layers(&mut self, max_layers: u8) -> Result<Patch, JsValue> {
         patch(self.0.set_max_layers(max_layers))
     }
-
-    pub fn export(&mut self) -> Result<Vec<u8>, JsError> {
-        self.0.export().map_err(js_err)
-    }
 }
 
-#[wasm_bindgen(js_name = blur)]
-pub fn blur_wasm(input: &[u8], sigma: f32) -> Result<Vec<u8>, JsError> {
-    image_blur::blur(input, sigma).map_err(js_err)
-}
-
-#[wasm_bindgen(js_name = blurBrush)]
-pub fn blur_brush_wasm(input: &[u8], segments: &[f32], max_layers: u8) -> Result<Vec<u8>, JsError> {
-    image_blur::blur_brush(input, &strokes_of(segments)?, max_layers).map_err(js_err)
-}
-
-#[wasm_bindgen(js_name = mimeType)]
-pub fn mime_type(input: &[u8]) -> String {
-    image::guess_format(input).map_or_else(|_| String::new(), |f| f.to_mime_type().into())
+/// Blurs RGBA pixels and returns the blurred pixels.
+#[wasm_bindgen(js_name = blurRgba)]
+pub fn blur_rgba_wasm(
+    width: u32,
+    height: u32,
+    pixels: Vec<u8>,
+    sigma: f32,
+) -> Result<Vec<u8>, JsValue> {
+    image_blur::blur_rgba(width, height, pixels, sigma).map_err(js_err)
 }
 
 #[cfg(test)]
@@ -157,7 +164,13 @@ mod tests {
     #[test]
     fn joined_segments_become_one_stroke() {
         let seg = |x1: f32, x2: f32, id: f32| [x1, 0.0, x2, 0.0, 2.0, id, 0.0, 9.0, 8.0, 7.0, 1.0];
-        let flat = [seg(1.0, 1.0, 1.0), seg(1.0, 5.0, 1.0), seg(5.0, 9.0, 1.0), seg(9.0, 9.0, 2.0)].concat();
+        let flat = [
+            seg(1.0, 1.0, 1.0),
+            seg(1.0, 5.0, 1.0),
+            seg(5.0, 9.0, 1.0),
+            seg(9.0, 9.0, 2.0),
+        ]
+        .concat();
         let out = parse_strokes(&flat).unwrap();
         assert_eq!(out.len(), 2);
         assert_eq!(out[0].points, [(1.0, 0.0), (5.0, 0.0), (9.0, 0.0)]);

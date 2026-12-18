@@ -1,5 +1,5 @@
 import { createElement, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { fetchImageBytes } from "./index.js";
+import { DEFAULT_MAX_BYTES, LARGEST_MAX_BYTES, fetchImageBytes } from "./index.js";
 
 function parseHexColor(hex) {
   const r = parseInt(hex.slice(1, 3), 16);
@@ -141,6 +141,8 @@ export const UNDO_LIMIT = 14;
 
 const MIN_CROP_SCREEN_PX = 8;
 const ZOOM_STEPS = [1, 1.5, 2, 3, 4];
+// JPEG and WebP quality when saving, from 0 to 1.
+const SAVE_QUALITY = 0.92;
 
 // The closest parent that can scroll, which is what "move" mode drags.
 function scrollParent(node) {
@@ -151,7 +153,7 @@ function scrollParent(node) {
   return document.scrollingElement;
 }
 
-export function useBlurEditor({ src, sigma = 12 }) {
+export function useBlurEditor({ src, sigma = 12, allowLargeImages = false, onError }) {
   const [settings, setSettings] = useState({
     dotSize: 24,
     blurEnabled: true,
@@ -169,6 +171,19 @@ export function useBlurEditor({ src, sigma = 12 }) {
   const [ready, setReady] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
+  const [errorCode, setErrorCode] = useState(null);
+  const onErrorRef = useRef(onError);
+  onErrorRef.current = onError;
+  // Shows the message, keeps the code for translating, and tells the app.
+  function fail(err) {
+    const message = err instanceof Error ? err.message : String(err);
+    const code = err?.code ?? "UNKNOWN";
+    setError(message);
+    setErrorCode(code);
+    onErrorRef.current?.({ code, message });
+  }
+  // Set when the image is over the default size limits and the caller has not allowed that.
+  const [largeImage, setLargeImage] = useState(null);
 
   const canvasRef = useRef(null);
   const overlayRef = useRef(null);
@@ -189,6 +204,9 @@ export function useBlurEditor({ src, sigma = 12 }) {
   const activeStrokeRef = useRef(null);
   const activeCropRef = useRef(null);
   const activePanRef = useRef(null);
+  const pendingLargeRef = useRef(null);
+  const allowLargeRef = useRef(allowLargeImages);
+  allowLargeRef.current = allowLargeImages;
   const pendingLayoutRef = useRef(0);
   const lastEditRef = useRef(Promise.resolve());
   const canUndoRef = useRef(false);
@@ -264,6 +282,7 @@ export function useBlurEditor({ src, sigma = 12 }) {
     if (!readyRef.current) return;
     const gen = generationRef.current;
     setError(null);
+    setErrorCode(null);
     if (isLayout) pendingLayoutRef.current += 1;
 
     const p = callWorker(type, payload, transfer)
@@ -272,7 +291,7 @@ export function useBlurEditor({ src, sigma = 12 }) {
       })
       .catch((err) => {
         if (gen === generationRef.current) {
-          setError(err instanceof Error ? err.message : String(err));
+          fail(err);
         }
       })
       .finally(() => {
@@ -289,16 +308,16 @@ export function useBlurEditor({ src, sigma = 12 }) {
     workerRef.current = worker;
 
     worker.onmessage = (event) => {
-      const { id, ok, error: errMsg, ...res } = event.data;
+      const { id, ok, error: errMsg, code, ...res } = event.data;
       const entry = pendingRef.current.get(id);
       if (!entry) return;
       pendingRef.current.delete(id);
       if (ok) entry.resolve(res);
-      else entry.reject(new Error(errMsg));
+      else entry.reject(Object.assign(new Error(errMsg), { code }));
     };
 
     worker.onerror = (event) => {
-      const err = new Error(event?.message || "Worker error");
+      const err = Object.assign(new Error(event?.message || "Worker error"), { code: "WORKER_FAILED" });
       for (const { reject } of pendingRef.current.values()) {
         reject(err);
       }
@@ -308,7 +327,7 @@ export function useBlurEditor({ src, sigma = 12 }) {
     return () => {
       generationRef.current += 1;
       for (const { reject } of pendingRef.current.values()) {
-        reject(new Error("Worker terminated"));
+        reject(Object.assign(new Error("Worker terminated"), { code: "WORKER_FAILED" }));
       }
       pendingRef.current.clear();
       worker.terminate();
@@ -316,10 +335,44 @@ export function useBlurEditor({ src, sigma = 12 }) {
     };
   }, []);
 
+  function holdLargeImage(bytes) {
+    pendingLargeRef.current = bytes;
+    setLargeImage({ size: bytes.length });
+  }
+
+  // Rust rejects non-images here, so the page itself never has to load the wasm.
+  async function loadBytes(bytes, large, gen) {
+    let res;
+    try {
+      res = await callWorker("load", {
+        bytes,
+        large,
+        sigma: settingsRef.current.blurLevel,
+        maxLayers: settingsRef.current.maxLayers,
+      });
+    } catch (err) {
+      if (gen !== generationRef.current) return;
+      // Over the default limits: ask first instead of failing.
+      if (err.code === "TOO_MANY_PIXELS" && !large) holdLargeImage(bytes);
+      else throw err;
+      return;
+    }
+    if (gen !== generationRef.current) return;
+    pendingLargeRef.current = null;
+    setLargeImage(null);
+    originalBytesRef.current = bytes;
+    mimeTypeRef.current = res.mimeType;
+    applyReply(res);
+    readyRef.current = true;
+    setReady(true);
+  }
+
   useEffect(() => {
     generationRef.current += 1;
     const gen = generationRef.current;
 
+    pendingLargeRef.current = null;
+    setLargeImage(null);
     originalBytesRef.current = null;
     mimeTypeRef.current = "";
     sizeRef.current = { width: 0, height: 0 };
@@ -338,6 +391,7 @@ export function useBlurEditor({ src, sigma = 12 }) {
     setCanUndo(false);
     setCanReset(false);
     setError(null);
+    setErrorCode(null);
     clearCanvas(canvasRef.current);
 
     if (!src) {
@@ -348,26 +402,18 @@ export function useBlurEditor({ src, sigma = 12 }) {
     }
 
     setBusyState(true);
-    fetchImageBytes(src)
-      .then(async (bytes) => {
+    fetchImageBytes(src, LARGEST_MAX_BYTES)
+      .then((bytes) => {
         if (gen !== generationRef.current) return;
-
-        // Rust rejects non-images here, so the page itself never has to load the wasm.
-        const res = await callWorker("load", {
-          bytes,
-          sigma: settingsRef.current.blurLevel,
-          maxLayers: settingsRef.current.maxLayers,
-        });
-        if (gen !== generationRef.current) return;
-        originalBytesRef.current = bytes;
-        mimeTypeRef.current = res.mimeType;
-        applyReply(res);
-        readyRef.current = true;
-        setReady(true);
+        if (bytes.length > DEFAULT_MAX_BYTES && !allowLargeRef.current) {
+          holdLargeImage(bytes);
+          return;
+        }
+        return loadBytes(bytes, allowLargeRef.current, gen);
       })
       .catch((err) => {
         if (gen !== generationRef.current) return;
-        setError(err instanceof Error ? err.message : String(err));
+        fail(err);
       })
       .finally(() => {
         if (gen !== generationRef.current) return;
@@ -378,6 +424,24 @@ export function useBlurEditor({ src, sigma = 12 }) {
       generationRef.current += 1;
     };
   }, [src]);
+
+  // Opens the image that was held back for being large.
+  const openLargeImage = useCallback(() => {
+    const bytes = pendingLargeRef.current;
+    if (!bytes) return;
+    const gen = generationRef.current;
+    setLargeImage(null);
+    setBusyState(true);
+    setError(null);
+    setErrorCode(null);
+    loadBytes(bytes, true, gen)
+      .catch((err) => {
+        if (gen === generationRef.current) fail(err);
+      })
+      .finally(() => {
+        if (gen === generationRef.current) setBusyState(false);
+      });
+  }, []);
 
   const updateSettings = useCallback((patch) => {
     const prev = settingsRef.current;
@@ -491,6 +555,7 @@ export function useBlurEditor({ src, sigma = 12 }) {
     if (modeRef.current === "crop") clearSelection();
     setBusyState(true);
     setError(null);
+    setErrorCode(null);
     try {
       while (true) {
         const pending = lastEditRef.current;
@@ -501,11 +566,17 @@ export function useBlurEditor({ src, sigma = 12 }) {
       if (!canResetRef.current) {
         return new Blob([originalBytesRef.current], { type: mimeTypeRef.current });
       }
-      const { bytes } = await callWorker("export");
-      return new Blob([bytes], { type: mimeTypeRef.current });
+      // The canvas already holds the finished image: the browser writes the file.
+      return await new Promise((resolve, reject) => {
+        canvasRef.current?.toBlob(
+          (blob) => (blob ? resolve(blob) : reject(new Error("The image could not be saved"))),
+          mimeTypeRef.current,
+          SAVE_QUALITY,
+        );
+      });
     } catch (err) {
       if (gen === generationRef.current) {
-        setError(err instanceof Error ? err.message : String(err));
+        fail(err);
       }
       throw err;
     } finally {
@@ -744,6 +815,9 @@ export function useBlurEditor({ src, sigma = 12 }) {
     ready,
     busy,
     error,
+    errorCode,
+    largeImage,
+    openLargeImage,
   };
 }
 
@@ -752,6 +826,9 @@ export function BlurEditor({
   sigma = 12,
   onSave,
   defaultOptionsVisible = true,
+  allowLargeImages = false,
+  onError,
+  errorMessages,
   className,
 }) {
   const {
@@ -779,7 +856,10 @@ export function BlurEditor({
     ready,
     busy,
     error,
-  } = useBlurEditor({ src, sigma });
+    errorCode,
+    largeImage,
+    openLargeImage,
+  } = useBlurEditor({ src, sigma, allowLargeImages, onError });
   const [optionsVisible, setOptionsVisible] = useState(defaultOptionsVisible);
   const scrollRef = useRef(null);
   const rootRef = useRef(null);
@@ -892,8 +972,16 @@ export function BlurEditor({
         }),
       ),
     ),
+    largeImage
+      ? createElement(
+          "div",
+          { role: "alert", style: { margin: "8px 0" } },
+          `This image is large (${(largeImage.size / 1048576).toFixed(1)} MiB) and may be slow or run out of memory on weak devices. `,
+          createElement("button", { type: "button", onClick: openLargeImage }, "Open anyway"),
+        )
+      : null,
     error
-      ? createElement("p", { role: "alert", style: { color: "crimson", margin: "8px 0" } }, error)
+      ? createElement("p", { role: "alert", style: { color: "crimson", margin: "8px 0" } }, errorMessages?.[errorCode] ?? error)
       : null,
     createElement(
       "div",

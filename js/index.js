@@ -1,7 +1,13 @@
-import { blur, blurBrush as wasmBlurBrush, mimeType } from "../pkg/image_blur.js";
+import { blurRgba } from "../pkg/image_blur.js";
 import { ensureWasm } from "./wasm.js";
+import { codedError, decodeToRgba, encodeRgba } from "./pixels.js";
 
-const MAX_BYTES = 20 * 1024 * 1024;
+export { codedError, imageType, DEFAULT_MAX_PIXELS, LARGEST_MAX_PIXELS } from "./pixels.js";
+
+// The default cap, and the highest one allowed. These match the library's limits in
+// src/codec.rs; larger files are refused, and files over the default need `allowLarge`.
+export const DEFAULT_MAX_BYTES = 20 * 1024 * 1024;
+export const LARGEST_MAX_BYTES = 150 * 1024 * 1024;
 const ALLOWED_PROTOCOLS = new Set(["http:", "https:", "blob:", "data:"]);
 
 export function preload() {
@@ -10,35 +16,35 @@ export function preload() {
 
 function validateUrl(url) {
   if (typeof url !== "string") {
-    throw new Error("URL must be a string");
+    throw codedError("INVALID_URL", "URL must be a string");
   }
   let parsed;
   try {
     const base = typeof globalThis.location?.href === "string" ? globalThis.location.href : undefined;
     parsed = new URL(url, base);
   } catch {
-    throw new Error(`Invalid URL: ${url}`);
+    throw codedError("INVALID_URL", `Invalid URL: ${url}`);
   }
   if (!ALLOWED_PROTOCOLS.has(parsed.protocol)) {
-    throw new Error(`Unsupported URL protocol: ${parsed.protocol}`);
+    throw codedError("INVALID_URL", `Unsupported URL protocol: ${parsed.protocol}`);
   }
   return parsed.href;
 }
 
-async function readResponseBytes(response) {
+async function readResponseBytes(response, maxBytes) {
   const contentLength = response.headers.get("content-length");
   if (contentLength !== null) {
     const declared = Number(contentLength);
-    if (Number.isFinite(declared) && declared > MAX_BYTES) {
+    if (Number.isFinite(declared) && declared > maxBytes) {
       await response.body?.cancel();
-      throw new Error("Image exceeds 20 MiB limit");
+      throw codedError("INPUT_TOO_LARGE", `Image is larger than ${Math.round(maxBytes / 1048576)} MiB`);
     }
   }
 
   if (!response.body) {
     const buffer = await response.arrayBuffer();
-    if (buffer.byteLength > MAX_BYTES) {
-      throw new Error("Image exceeds 20 MiB limit");
+    if (buffer.byteLength > maxBytes) {
+      throw codedError("INPUT_TOO_LARGE", `Image is larger than ${Math.round(maxBytes / 1048576)} MiB`);
     }
     return new Uint8Array(buffer);
   }
@@ -51,9 +57,9 @@ async function readResponseBytes(response) {
       const { done, value } = await reader.read();
       if (done) break;
       total += value.byteLength;
-      if (total > MAX_BYTES) {
+      if (total > maxBytes) {
         await reader.cancel();
-        throw new Error("Image exceeds 20 MiB limit");
+        throw codedError("INPUT_TOO_LARGE", `Image is larger than ${Math.round(maxBytes / 1048576)} MiB`);
       }
       chunks.push(value);
     }
@@ -70,38 +76,22 @@ async function readResponseBytes(response) {
   return bytes;
 }
 
-export async function fetchImageBytes(url) {
+export async function fetchImageBytes(url, maxBytes = DEFAULT_MAX_BYTES) {
   const resolvedUrl = validateUrl(url);
-  const response = await fetch(resolvedUrl);
+  // A network failure or a missing CORS header both end up here.
+  const response = await fetch(resolvedUrl).catch((err) => {
+    throw codedError("FETCH_FAILED", `Failed to fetch image: ${err?.message ?? err}`);
+  });
   if (!response.ok) {
-    throw new Error(`Failed to fetch image: ${response.status} ${response.statusText}`.trim());
+    throw codedError("FETCH_FAILED", `Failed to fetch image: ${response.status} ${response.statusText}`.trim());
   }
-  return readResponseBytes(response);
+  return readResponseBytes(response, maxBytes);
 }
 
 export async function blurImageUrl(url, sigma) {
   const bytes = await fetchImageBytes(url);
+  const { width, height, pixels, type } = await decodeToRgba(bytes);
   await ensureWasm();
-  const blurred = blur(bytes, sigma);
-  return new Blob([blurred], { type: mimeType(blurred) });
-}
-
-export async function blurBrush(bytes, segments, maxLayers = 3) {
-  if (maxLayers !== 1 && maxLayers !== 2 && maxLayers !== 3) {
-    throw new Error("max_layers must be 1, 2, or 3");
-  }
-  await ensureWasm();
-  const segArray = segments instanceof Float32Array ? segments : new Float32Array(segments);
-  const blurred = wasmBlurBrush(bytes, segArray, maxLayers);
-  return new Blob([blurred], { type: mimeType(blurred) });
-}
-
-// Types the untouched bytes, and rejects non-images before they reach an <img>.
-export async function toImageBlob(bytes) {
-  await ensureWasm();
-  const type = mimeType(bytes);
-  if (!type.startsWith("image/")) {
-    throw new Error("input must be PNG, JPEG, or WebP");
-  }
-  return new Blob([bytes], { type });
+  const blurred = blurRgba(width, height, pixels, sigma);
+  return encodeRgba(width, height, blurred, type);
 }
